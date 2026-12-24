@@ -1792,6 +1792,22 @@ let customizeUnlocked = false;
 const videoSvg = '<svg viewBox="0 0 24 24" style="width:20px;height:20px;fill:white;"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>';
 const paletteSvg = '<svg viewBox="0 0 24 24" style="width:20px;height:20px;fill:white;"><path d="M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10a2.5 2.5 0 002.5-2.5c0-.61-.23-1.21-.64-1.67A.528.528 0 0113.5 17c0-.28.22-.5.5-.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-8.5-10-8.5zm-5.5 9a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3-4a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm5 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3 4a1.5 1.5 0 110-3 1.5 1.5 0 010 3z"/></svg>';
 
+// rewarded-timeout-v1 (Dec 24 2026): bridge silence (no-fill / early close)
+// used to leave the button on LOADING... forever. An 18s bounded timeout (or
+// onAdClosed without a reward) now shows the unavailable message and resets
+// the button, granting nothing; a late onAdRewarded still unlocks (the ad
+// really was watched). Web/no-bridge immediate grant is unchanged.
+let customizeAdPending = false, customizeAdTimer = null;
+function customizeAdFailed() {
+  if (!customizeAdPending || customizeUnlocked) return;
+  customizeAdPending = false;
+  clearTimeout(customizeAdTimer);
+  const adLoadingMsg = document.getElementById('ad-loading-message');
+  if (adLoadingMsg) adLoadingMsg.style.display = 'none';
+  customizeBtn.innerHTML = videoSvg + ' AD UNAVAILABLE — TRY AGAIN LATER';
+  setTimeout(() => { if (!customizeUnlocked && !customizeAdPending) updateCustomizeBtn(); }, 2500);
+}
+
 function updateCustomizeBtn() {
   if (customizeUnlocked) {
     customizeBtn.innerHTML = paletteSvg + ' CUSTOMIZE';
@@ -1852,6 +1868,8 @@ customizeAdYes.addEventListener('click', (e) => {
   closeAdModal();
   // Continue with ad logic
   if (typeof Android !== 'undefined' && Android.showRewardedAd) {
+    if (customizeAdPending) return; // no stacking attempts
+    customizeAdPending = true;
     customizeBtn.innerHTML = videoSvg + ' LOADING...';
     // Show ad loading message if ad doesn't start right away
     const adLoadingMsg = document.getElementById('ad-loading-message');
@@ -1860,7 +1878,9 @@ customizeAdYes.addEventListener('click', (e) => {
       // Hide after 10 seconds if not replaced by ad
       setTimeout(() => { adLoadingMsg.style.display = 'none'; }, 10000);
     }
-    Android.showRewardedAd();
+    customizeAdTimer = setTimeout(customizeAdFailed, 18000); // rewarded-timeout-v1
+    try { Android.showRewardedAd(); }
+    catch (err) { customizeAdFailed(); } // broken bridge: message, no free grant
   } else {
     customizeUnlocked = true;
     updateCustomizeBtn();
@@ -3752,13 +3772,18 @@ function loop(timestamp) {
 
 // --- AD CALLBACKS (called from Android native) ---
 function onAdRewarded(data) {
+  customizeAdPending = false;
+  clearTimeout(customizeAdTimer);
   customizeUnlocked = true;
   updateCustomizeBtn();
   customizeModal.classList.add('open');
 }
 
 function onAdClosed(data) {
-  if (!customizeUnlocked) updateCustomizeBtn();
+  // Closed without a reward (early close / no-fill): unavailable message +
+  // button reset instead of a silent label swap. After a reward this is a
+  // no-op because customizeUnlocked is already true.
+  if (!customizeUnlocked) customizeAdFailed();
 }
 
 function onAdReady(data) {}
